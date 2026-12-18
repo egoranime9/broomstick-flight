@@ -23,6 +23,14 @@ public class FlightRing : MonoBehaviour
     [Tooltip("Подсказка, пока это кольцо — следующее. Пусто — общая подсказка уровня")]
     [TextArea(1, 3)] [SerializeField] private string hint;
 
+    [Header("Каменная модель (необязательно)")]
+    [Tooltip("Радиус проёма, куда надо попасть. 0 — равен радиусу свечения")]
+    [SerializeField] private float openingRadius = 0f;
+    [Tooltip("Больше 0 — вместо одного светящегося обода два, на передней и задней грани каменного кольца")]
+    [SerializeField] private float glowFaceOffset = 0f;
+    [Tooltip("На какой высоте над центром висит указатель цели. 0 — чуть выше обода")]
+    [SerializeField] private float markerHeight = 0f;
+
     [Header("Шест (0 — кольцо висит в воздухе)")]
     [Tooltip("Длина шеста от низа кольца до земли, м")]
     [SerializeField] private float poleLength = 0f;
@@ -37,6 +45,8 @@ public class FlightRing : MonoBehaviour
     public string Hint => hint;
     public RingState State { get; private set; } = RingState.Waiting;
     public float WorldRadius => radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y);
+    public float MarkerLift => markerHeight > 0f ? markerHeight : WorldRadius + 1.5f;
+    public float WorldOpening => (openingRadius > 0f ? openingRadius : radius) * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y);
 
     static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     static AudioClip s_chime;
@@ -72,7 +82,7 @@ public class FlightRing : MonoBehaviour
         if ((a > 0f) == (b > 0f)) return false;
 
         Vector3 hit = from + (to - from) * (a / (a - b));
-        float limit = WorldRadius + 0.25f;
+        float limit = WorldOpening + 0.25f;
         return (hit - c).sqrMagnitude <= limit * limit;
     }
 
@@ -124,16 +134,20 @@ public class FlightRing : MonoBehaviour
         if (_built) return;
         _built = true;
 
-        var go = new GameObject("Ring Visual", typeof(MeshFilter), typeof(MeshRenderer));
-        _visual = go.transform;
+        _visual = new GameObject("Ring Visual").transform;
         _visual.SetParent(transform, false);
-        go.GetComponent<MeshFilter>().sharedMesh = BuildTorus(radius, thickness, 72, 12);
         _material = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { name = "RingGlow" };
         _material.SetFloat("_Cull", 0f);
-        var renderer = go.GetComponent<MeshRenderer>();
-        renderer.sharedMaterial = _material;
-        renderer.shadowCastingMode = ShadowCastingMode.Off;
-        renderer.receiveShadows = false;
+        var torus = BuildTorus(radius, thickness, glowFaceOffset > 0f ? 96 : 72, 12);
+        if (glowFaceOffset > 0f)
+        {
+            AddGlow(torus, glowFaceOffset);
+            AddGlow(torus, -glowFaceOffset);
+        }
+        else
+        {
+            AddGlow(torus, 0f);
+        }
 
         if (poleLength > 0.01f) BuildPole();
 
@@ -153,6 +167,18 @@ public class FlightRing : MonoBehaviour
         _audio.maxDistance = 300f;
 
         Apply();
+    }
+
+    void AddGlow(Mesh mesh, float z)
+    {
+        var go = new GameObject("Glow", typeof(MeshFilter), typeof(MeshRenderer));
+        go.transform.SetParent(_visual, false);
+        go.transform.localPosition = new Vector3(0f, 0f, z);
+        go.GetComponent<MeshFilter>().sharedMesh = mesh;
+        var renderer = go.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = _material;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
     }
 
     void BuildPole()

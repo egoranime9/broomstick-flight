@@ -17,9 +17,8 @@ using UnityEngine.SceneManagement;
 ///   * меню паузы переключается в режим «перед глазами» (World Space);
 ///   * в редакторе включается XR Interaction Simulator, чтобы проверять без шлема (на Mac).
 ///
-/// Один раз срабатывает автоматически, когда всё нужное импортировано. Повторно — меню Broom → Setup VR Rig.
+/// Запускается вручную: Broom → Setup VR Rig.
 /// </summary>
-[InitializeOnLoad]
 public static class BroomVRSetup
 {
     const string SampleRoot = "Assets/Samples/XR Interaction Toolkit/3.6.1/Starter Assets/";
@@ -36,21 +35,6 @@ public static class BroomVRSetup
     static readonly Vector3 RigLocalPosition = new Vector3(0f, -0.8f, -0.25f);
 
     static string DoneKey => "BroomVRSetupDone_" + Application.dataPath;
-
-    static BroomVRSetup()
-    {
-        EditorApplication.delayCall += TryAuto;
-    }
-
-    static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (EditorPrefs.GetBool(DoneKey, false)) return;
-        if (SceneManager.GetActiveScene().name != "SampleScene") return;
-        if (AssetDatabase.LoadAssetAtPath<GameObject>(RigPath) == null) return;      // сэмпл ещё не импортирован
-        if (AssetDatabase.LoadAssetAtPath<GameObject>(LeftHandPath) == null) return;
-        Setup();
-    }
 
     [MenuItem("Broom/Setup VR Rig")]
     public static void Setup()

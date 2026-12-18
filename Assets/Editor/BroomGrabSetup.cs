@@ -15,9 +15,8 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 ///     хватается в том месте, где рука коснулась, после отпускания остаётся висеть в воздухе;
 ///   * XR Interaction Simulator ставится прямо в сцену, автоматическое создание симулятора выключается.
 ///
-/// Срабатывает один раз автоматически. Повторить — меню Broom → Setup Grab Test.
+/// Запускается вручную через меню Broom; открытие проекта не изменяет сцены.
 /// </summary>
-[InitializeOnLoad]
 public static class BroomGrabSetup
 {
     const string RigName = "XR Origin (XR Rig)";
@@ -33,12 +32,6 @@ public static class BroomGrabSetup
         "Assets/Samples/XR Interaction Toolkit/3.6.1/XR Interaction Simulator/XR Interaction Simulator.prefab";
     static string SimFixKey => "BroomSimulatorFix_v1_" + Application.dataPath;
 
-    static BroomGrabSetup()
-    {
-        EditorApplication.delayCall += TryAuto;
-        EditorApplication.delayCall += TryFixSimulator;
-    }
-
     // Первая версия по ошибке поставила в сцену только UI симулятора (без самого симулятора) — чиним один раз
     static void TryFixSimulator()
     {
@@ -53,15 +46,6 @@ public static class BroomGrabSetup
         AssetDatabase.SaveAssets();
         EditorPrefs.SetBool(SimFixKey, true);
         Debug.Log("[Broom Grab] XR Interaction Simulator исправлен.");
-    }
-
-    static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (EditorPrefs.GetBool(DoneKey, false)) return;
-        if (SceneManager.GetActiveScene().name != "SampleScene") return;
-        if (FindRig() == null) return;     // сначала должен отработать BroomVRSetup
-        Setup();
     }
 
     [MenuItem("Broom/Setup Grab Test")]
@@ -141,7 +125,7 @@ public static class BroomGrabSetup
 
     static GameObject FindRig()
     {
-        return Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+        return Object.FindObjectsByType<Transform>(FindObjectsInactive.Include)
             .Where(t => t.name == RigName && t.gameObject.scene.IsValid())
             .Select(t => t.gameObject)
             .FirstOrDefault();

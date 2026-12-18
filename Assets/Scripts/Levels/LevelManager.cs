@@ -42,6 +42,8 @@ public class LevelManager : MonoBehaviour
     HintPanel _hint;
     GuideArrow _arrow;
     PersonaGuide _persona;
+    GameBall _ball;
+    Vector3 _previousBall;
 
     void Awake() => Instance = this;
 
@@ -51,6 +53,7 @@ public class LevelManager : MonoBehaviour
         if (head == null && Camera.main != null) head = Camera.main.transform;
 
         GetComponentsInChildren(true, _levels);
+        _ball = FindAnyObjectByType<GameBall>(FindObjectsInactive.Exclude);
         _hint = HintPanel.Create(transform, head);
         if (guide == GuideStyle.Persona) _persona = PersonaGuide.Create(transform, head);
         else _arrow = GuideArrow.Create(transform, head);
@@ -70,6 +73,11 @@ public class LevelManager : MonoBehaviour
         _completed = false;
         _landedAt = -1f;
         if (head != null) _previousHead = head.position;
+        if (_ball != null)
+        {
+            _ball.ResetToSpawn();
+            _previousBall = _ball.transform.position;
+        }
         LevelStarted?.Invoke(Current);
     }
 
@@ -89,9 +97,22 @@ public class LevelManager : MonoBehaviour
             if (mounted && !level.TimerRunning && !level.IsFinished) level.StartTimer();
             level.Tick(dt);
 
-            if (mounted && level.TryPass(_previousHead, headNow))
+            bool passed;
+            if (level.PassBy == Level.PassMode.Ball && _ball != null)
             {
-                broom.Pulse(0.5f, 0.12f);
+                // Засчитывается мяч: брошенный или в руке (влетел с ним в кольцо)
+                Vector3 ballNow = _ball.transform.position;
+                passed = _ball.CountsForScoring && level.TryPass(_previousBall, ballNow);
+                _previousBall = ballNow;
+            }
+            else
+            {
+                passed = mounted && level.TryPass(_previousHead, headNow);
+            }
+
+            if (passed)
+            {
+                if (broom != null) broom.Pulse(0.5f, 0.12f);
                 if (level.IsFinished && !_completed) Complete(level);
             }
         }
@@ -112,6 +133,20 @@ public class LevelManager : MonoBehaviour
 
         LevelCompleted?.Invoke(level);
     }
+
+    static readonly string[] SimpleHints =
+    {
+        "Жми R2 и лети к кольцу. Левый стик вверх — набрать высоту.",
+        "Отпусти курок, чтобы зависнуть. Поворот головы не меняет курс.",
+        "Отклони правый стик в сторону кольца. Отпусти, когда повернёшь.",
+        "Подними левый стик, чтобы взлететь выше.",
+        "Левый стик вбок — сместиться, не поворачивая метлу.",
+        "Для плавного поворота чуть отклони правый стик.",
+        "Опусти левый стик, чтобы снизиться.",
+        "Оба курка — тормоз. Удерживай только L2, чтобы сдать назад.",
+        "Отпусти оба курка перед кольцом и выровняй высоту.",
+        "Последнее кольцо!"
+    };
 
     void UpdateGuidance(Level level, bool mounted)
     {
@@ -140,23 +175,45 @@ public class LevelManager : MonoBehaviour
         }
         else if (!mounted)
         {
-            body = level.PassedCount == 0 && !level.TimerRunning ? level.MountHint : level.RemountHint;
+            body = VRPreferences.Simple ? VRPreferences.MountHint :
+                level.PassedCount == 0 && !level.TimerRunning ? level.MountHint : level.RemountHint;
             if (broom != null) target = broom.transform.position;
             targetLabel = "BROOM";
             markerLift = 0.7f;
+        }
+        else if (level.PassBy == Level.PassMode.Ball && _ball != null && !_ball.IsInPlay)
+        {
+            // В полёте, но мяча в руке нет — показываем на мяч
+            body = level.GrabBallHint;
+            target = _ball.transform.position;
+            targetLabel = "BALL";
+            markerLift = 0.6f;
         }
         else
         {
             var ring = level.NextRing;
             body = ring != null && !string.IsNullOrEmpty(ring.Hint) ? ring.Hint : level.DefaultHint;
+            if (VRPreferences.Simple && level.PassBy == Level.PassMode.Rider)
+            {
+                if (gameObject.scene.name == "SampleScene" && level.PassedCount < SimpleHints.Length)
+                    body = SimpleHints[level.PassedCount];
+                else if (body.Contains("быстрый разворот"))
+                    body = "Удерживай правый стик вбок, чтобы развернуться.";
+            }
             if (ring != null)
             {
                 target = ring.transform.position;
                 targetLabel = $"NEXT {level.PassedCount + 1}/{level.Rings.Count}";
-                markerLift = ring.WorldRadius + 1.5f;
+                markerLift = ring.MarkerLift;
             }
         }
 
+        if (level.IsFinished && level.PassBy == Level.PassMode.Rider)
+        {
+            body = "Урок пройден за " + Level.FormatTime(level.Elapsed) + ".\n" + GameFlow.NextHint;
+            visible = !paused;
+        }
+        if (!VRPreferences.Simple) body = body.Replace("Правый курок", "Курок ведущей руки").Replace("Левый курок", "Курок другой руки");
         _hint.Show(title, body, visible);
         if (_arrow != null) _arrow.SetTarget(paused ? null : target);
         if (_persona != null) _persona.SetTarget(paused ? null : target, targetLabel, markerLift);

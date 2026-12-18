@@ -1,144 +1,215 @@
+using System;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.NetworkInformation;
+using UnityEngine.InputSystem;
+using FutuRIFT;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
-// Этот скрипт зависит от пакета Futurift (FutuRiftController, UdpPortSender, UdpOptions),
-// который берётся из презентации курса и пока не импортирован в проект.
-// Пока пакета нет, класс скомпилирован "выключенным" под #if, чтобы не ломать
-// компиляцию всего проекта. Как только импортируешь пакет Futurift, добавь символ
-// FUTURIFT_INSTALLED в Project Settings -> Player -> Scripting Define Symbols,
-// и скрипт заработает как обычно.
-#if FUTURIFT_INSTALLED
-
-/// <summary>
-/// Мост между полётом метлы и капсулой Futurift v2.
-/// Вешается на любой объект сцены, в поле Broom кидается метла.
-///
-/// Логика по слайду «От чего должно зависеть движение капсулы»:
-///   линейное ускорение -> тангаж (разгон откидывает назад, торможение — вперёд)
-///   угловая скорость   -> крен в сторону виража
-///   положение в пространстве -> тангаж при пикировании и наборе высоты
-///   турбулентность     -> мелкое дрожание
-///   столкновения       -> резкий короткий толчок (вызывается методом Jolt)
-///
-/// Пределы капсулы: тангаж от -15 до 21 градуса, крен ±18.
-/// Если плагин лежит в неймспейсе, добавь сюда соответствующий using.
-/// </summary>
-public class FuturiftBroomBridge : MonoBehaviour
+public sealed class FuturiftBroomBridge : MonoBehaviour
 {
-    [Header("Подключение")]
-    [SerializeField] private string ipAddress = "127.0.0.1";
-    [SerializeField] private int port = 6065;
-    [SerializeField] private BroomController broom;
+    const float SendInterval = 0.1f;
 
-    [Header("Пределы капсулы, градусы")]
-    [SerializeField] private float pitchMin = -15f;
-    [SerializeField] private float pitchMax = 21f;
-    [SerializeField] private float rollLimit = 18f;
+    [SerializeField] float previewPitch;
+    [SerializeField] float previewRoll;
+    [SerializeField] string status = "Preview only";
+    readonly FutuRiftMotionCue _cue = new FutuRiftMotionCue();
+    BroomController _broom;
+    FutuRIFTController _controller;
+    LocalSender _sender;
+    float _nextSend, _nextCheck;
+    int _port = 6065;
+    bool _fault, _probeFailed;
+    bool? _listener;
+    int _sent;
+    public bool OutputEnabled => _controller != null;
+    public string MenuLabel { get; private set; } = "FutuRift v2";
+    public string Indicator { get; private set; } = "FutuRift  /  выкл.";
+    public string Telemetry { get; private set; } = "";
 
-    [Header("Коэффициенты")]
-    [Tooltip("Сколько градусов тангажа даёт 1 м/с² продольного ускорения")]
-    [SerializeField] private float accelerationToPitch = 1.2f;
-    [Tooltip("Доля реального угла пикирования, передаваемая в капсулу")]
-    [SerializeField] private float diveScale = 0.25f;
-    [Tooltip("Сколько градусов крена даёт 1 град/с виража")]
-    [SerializeField] private float yawRateToRoll = 0.25f;
-    [Tooltip("Скорость возврата капсулы к нейтрали, чтобы не упираться в предел")]
-    [SerializeField] private float washout = 0.6f;
-    [Tooltip("Сглаживание — без него капсула будет дёргаться")]
-    [SerializeField] private float smoothing = 0.15f;
 
-    [Header("Турбулентность")]
-    [SerializeField] private float turbulenceAmplitude = 1.5f;
-    [SerializeField] private float turbulenceFrequency = 3f;
-
-    [Header("Толчок при столкновении")]
-    [SerializeField] private float joltDuration = 0.25f;
-
-    private FutuRiftController _controller;
-
-    private float _previousSpeed;
-    private float _pitch, _roll;
-    private float _pitchVelocity, _rollVelocity;
-    private float _joltPitch, _joltRoll, _joltTimeLeft;
-    private float _noiseSeed;
-
-    private void Awake()
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Create()
     {
-        var udpOptions = new UdpOptions
-        {
-            ip = ipAddress,
-            port = port
-        };
-
-        _controller = new FutuRiftController(new UdpPortSender(udpOptions));
-        _noiseSeed = Random.value * 100f;
-
-        if (broom == null)
-            broom = FindObjectOfType<BroomController>();
+        if (FindAnyObjectByType<FuturiftBroomBridge>() != null) return;
+        var go = new GameObject("FutuRift v2");
+        DontDestroyOnLoad(go);
+        go.AddComponent<FuturiftBroomBridge>();
     }
 
-    private void OnEnable() => _controller?.Start();
-    private void OnDisable() => _controller?.Stop();
-
-    private void Update()
+    void OnEnable()
     {
-        if (broom == null || _controller == null) return;
-
-        float dt = Mathf.Max(Time.deltaTime, 0.0001f);
-
-        // 1. Линейное ускорение вдоль полёта.
-        float speed = broom.CurrentSpeed;
-        float longitudinalAcceleration = (speed - _previousSpeed) / dt;
-        _previousSpeed = speed;
-        float targetPitch = longitudinalAcceleration * accelerationToPitch;
-
-        // 2. Положение в пространстве: часть реального угла пикирования.
-        // Нос вниз в игре = наклон капсулы вперёд, поэтому знак минус.
-        targetPitch += -broom.PitchAngle * diveScale;
-
-        // 3. Угловая скорость виража.
-        float targetRoll = -broom.YawRateNow * yawRateToRoll;
-
-        // 4. Турбулентность — тем сильнее, чем быстрее летим.
-        float speedFactor = Mathf.Clamp01(speed / 25f);
-        float t = Time.time * turbulenceFrequency;
-        targetPitch += (Mathf.PerlinNoise(_noiseSeed, t) - 0.5f) * 2f * turbulenceAmplitude * speedFactor;
-        targetRoll += (Mathf.PerlinNoise(t, _noiseSeed) - 0.5f) * 2f * turbulenceAmplitude * speedFactor;
-
-        // Washout: капсула постоянно тянется к нейтрали, иначе на затяжном
-        // пикировании она упрётся в предел и перестанет что-либо передавать.
-        targetPitch *= Mathf.Exp(-washout * dt * 5f);
-        targetRoll *= Mathf.Exp(-washout * dt * 5f);
-
-        // 5. Толчок при столкновении поверх всего остального.
-        if (_joltTimeLeft > 0f)
+        SceneManager.sceneLoaded += OnSceneLoaded;
+        SceneManager.activeSceneChanged += OnSceneChanged;
+        _broom = FindAnyObjectByType<BroomController>();
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, "-futurift-port");
+        if (i >= 0 && (i + 1 >= args.Length || !int.TryParse(args[i + 1], out _port) || _port < 1 || _port > 65535))
         {
-            float k = _joltTimeLeft / joltDuration;
-            targetPitch += _joltPitch * k;
-            targetRoll += _joltRoll * k;
-            _joltTimeLeft -= dt;
+            _port = 0;
+            Debug.LogWarning("[FutuRift] Invalid UDP port, disabled");
         }
-
-        _pitch = Mathf.SmoothDamp(_pitch, targetPitch, ref _pitchVelocity, smoothing);
-        _roll = Mathf.SmoothDamp(_roll, targetRoll, ref _rollVelocity, smoothing);
-
-        _controller.Pitch = Mathf.Clamp(_pitch, pitchMin, pitchMax);
-        _controller.Roll = Mathf.Clamp(_roll, -rollLimit, rollLimit);
+        RefreshLabels();
+        if (Array.IndexOf(args, "-futurift") >= 0) ToggleOutput();
     }
 
-    /// <summary>
-    /// Вызывается при столкновении. direction — направление удара в мировых координатах,
-    /// strength — сила от 0 до 1.
-    /// </summary>
-    public void Jolt(Vector3 direction, float strength = 1f)
+    public void ToggleOutput()
     {
-        Vector3 local = broom != null
-            ? broom.transform.InverseTransformDirection(direction.normalized)
-            : direction.normalized;
+        if (OutputEnabled) { StopOutput(); return; }
+        if (Application.platform != RuntimePlatform.WindowsPlayer || _port == 0) return;
+        StartOutput();
+    }
 
-        _joltPitch = -local.z * 12f * strength;
-        _joltRoll = -local.x * 12f * strength;
-        _joltTimeLeft = joltDuration;
+    void StartOutput()
+    {
+        _fault = false;
+        _sent = 0;
+        _listener = null;
+        _cue.Reset();
+        try
+        {
+            _sender = new LocalSender(_port);
+            _controller = new FutuRIFTController(_sender);
+            status = $"UDP output 127.0.0.1:{_port} (no device feedback)";
+            Debug.Log("[FutuRift] " + status);
+            SendNeutral();
+            RefreshLabels();
+            CheckReceiver();
+        }
+        catch (SocketException e) { DisableOutput(e); }
+    }
+
+    void StopOutput()
+    {
+        SendNeutral();
+        _sender?.Dispose();
+        _sender = null;
+        _controller = null;
+        if (!_fault) status = "Output off";
+        RefreshLabels();
+    }
+
+    // Checking a local listening port is diagnostic only. It cannot verify the COM link.
+    void CheckReceiver()
+    {
+        _nextCheck = Time.unscaledTime + 2f;
+        if (!OutputEnabled || _probeFailed) return;
+        try
+        {
+            bool found = Array.Exists(IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners(),
+                ep => ep.Port == _port && (ep.Address.Equals(IPAddress.Any) || ep.Address.Equals(IPAddress.Loopback)));
+            if (found != _listener)
+                Debug.Log($"[FutuRift] Local UDP receiver on {_port}: {found}");
+            _listener = found;
+        }
+        catch (Exception e)
+        {
+            _listener = null;
+            _probeFailed = true;
+            Debug.LogWarning("[FutuRift] Cannot query local UDP listeners: " + e.Message);
+        }
+        RefreshLabels();
+    }
+
+    void RefreshLabels()
+    {
+        if (!OutputEnabled)
+        {
+            string reason = _port == 0 ? "Ошибка порта" : _fault ? "Ошибка UDP" : "ВЫКЛ.";
+            Indicator = "FutuRift  /  " + reason;
+            MenuLabel = Application.platform != RuntimePlatform.WindowsPlayer
+                ? "FutuRift v2  /  предпросмотр в редакторе"
+                : Indicator + "\n" + (_port == 0 ? "Проверь -futurift-port" : $"Включить UDP на 127.0.0.1:{_port}");
+            Telemetry = "";
+            return;
+        }
+        Indicator = $"UDP {_port}  /  " + (_listener == false ? "нет приёмника" : "отправка");
+        MenuLabel = $"FutuRift v2  /  UDP {_port} ВКЛ.\n" +
+            (_listener == false ? "Нет приёмника. Запусти Controller" :
+             _listener == true ? "Есть приёмник. Проверь COM в Controller" : "Проверь приём в Controller");
+    }
+
+    void OnSceneLoaded(Scene scene, LoadSceneMode mode) => _broom = FindAnyObjectByType<BroomController>();
+
+    void OnSceneChanged(Scene previous, Scene next) => SendNeutral();
+
+    void LateUpdate()
+    {
+        if (OutputEnabled && Keyboard.current != null && Keyboard.current.f8Key.wasPressedThisFrame)
+        {
+            StopOutput();
+            Debug.Log("[FutuRift] Output stopped with F8");
+            return;
+        }
+        if (OutputEnabled && Time.unscaledTime >= _nextCheck) CheckReceiver();
+        bool flying = Application.isFocused && Time.timeScale > 0f && !VRSetupMenu.IsOpen &&
+            _broom != null && _broom.isActiveAndEnabled && _broom.State == BroomController.FlightState.Flying;
+        _cue.Step(flying, _broom != null ? _broom.CurrentSpeed : 0f,
+            _broom != null ? _broom.PitchAngle : 0f, _broom != null ? _broom.YawRateNow : 0f,
+            Time.unscaledDeltaTime);
+        previewPitch = _cue.Pitch;
+        previewRoll = _cue.Roll;
+
+        if (_controller == null || Time.unscaledTime < _nextSend) return;
+        _nextSend = Time.unscaledTime + SendInterval;
+        SendPose(previewPitch, previewRoll);
+        if (OutputEnabled)
+        {
+            Telemetry = !Application.isFocused ? "Окно без фокуса" : !flying ? "Нейтраль" :
+                $"Наклон {previewPitch:F1}°   Крен {previewRoll:F1}°";
+            if (_sent % 100 == 0) Debug.Log($"[FutuRift] sent={_sent} focused={Application.isFocused} flying={flying} pitch={previewPitch:F2} roll={previewRoll:F2}");
+        }
+    }
+
+    void OnApplicationFocus(bool focused) { if (!focused) SendNeutral(); }
+    void OnApplicationPause(bool paused) { if (paused) SendNeutral(); }
+    void OnApplicationQuit() => SendNeutral();
+
+    void OnDisable()
+    {
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        SceneManager.activeSceneChanged -= OnSceneChanged;
+        StopOutput();
+    }
+
+    void SendNeutral()
+    {
+        _cue.Reset();
+        previewPitch = previewRoll = 0f;
+        SendPose(0f, 0f);
+    }
+
+    void SendPose(float pitch, float roll)
+    {
+        if (_controller == null) return;
+        try
+        {
+            _controller.Pitch = pitch;
+            _controller.Roll = roll;
+            _controller.SendCurrentPose();
+            _sent++;
+        }
+        catch (SocketException e) { DisableOutput(e); }
+    }
+
+    void DisableOutput(SocketException error)
+    {
+        _controller = null;
+        _sender?.Dispose();
+        _sender = null;
+        _fault = true;
+        RefreshLabels();
+        status = "UDP output disabled after socket error";
+        Debug.LogWarning("[FutuRift] " + status + ": " + error.Message);
+    }
+
+    sealed class LocalSender : ISender, IDisposable
+    {
+        readonly UdpClient _udp = new UdpClient(AddressFamily.InterNetwork);
+        readonly IPEndPoint _destination;
+        public LocalSender(int port) => _destination = new IPEndPoint(IPAddress.Loopback, port);
+        public void Send(byte[] data) => _udp.Send(data, data.Length, _destination);
+        public void Dispose() => _udp.Dispose();
     }
 }
-
-#endif // FUTURIFT_INSTALLED

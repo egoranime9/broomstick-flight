@@ -6,26 +6,11 @@ using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Ставит меню-шляпу в сцену и выключает старое меню паузы на Tab (два меню паузы спорили бы за Time.timeScale).
-/// Срабатывает один раз автоматически. Повторить — меню Broom → Setup Hat Menu.
+/// Запускается вручную через меню Broom; открытие проекта не изменяет сцены.
 /// </summary>
-[InitializeOnLoad]
 public static class HatMenuSetup
 {
     static string DoneKey => "HatMenuSetupDone_" + Application.dataPath;
-
-    static HatMenuSetup()
-    {
-        EditorApplication.delayCall += TryAuto;
-    }
-
-    static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (EditorPrefs.GetBool(DoneKey, false)) return;
-        if (SceneManager.GetActiveScene().name != "SampleScene") return;
-        if (GameObject.Find("XR Origin (XR Rig)") == null) return;
-        Setup();
-    }
 
     [MenuItem("Broom/Setup Hat Menu")]
     public static void Setup()

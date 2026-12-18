@@ -86,7 +86,39 @@ public class HatMenu : MonoBehaviour
     [Header("Отладка без шлема")]
     [SerializeField] private bool keyboardShortcuts = true;
 
+    public void ConfigureEntries(string[] labels)
+    {
+        if (labels == null || labels.Length == 0) return;
+        entries = new Entry[labels.Length];
+        for (int i = 0; i < labels.Length; i++) entries[i] = new Entry { label = labels[i] };
+        _index = Mathf.Clamp(_index, 0, entries.Length - 1);
+        if (_state == State.Open) { KillCard(); SpawnCard(fromHat: true); }
+    }
+
+    public void Resume()
+    {
+        if (_state == State.Worn || _state == State.Returning) return;
+        _returnFrom = new Pose(_hat.position, _hat.rotation);
+        KillCard();
+        Enter(State.Returning);
+    }
+
+    public void CloseImmediately()
+    {
+        KillCard();
+        foreach (var card in _dying) if (card.root != null) Destroy(card.root);
+        _dying.Clear();
+        SetHatVisible(false);
+        _tint = 0f;
+        if (_volume != null) _volume.weight = 0f;
+        Enter(State.Worn);
+        Time.timeScale = _savedTimeScale > 0f ? _savedTimeScale : 1f;
+    }
+
     public event Action<int, string> ItemSubmitted;
+    Transform HatHand => VRPreferences.IsLeft ? rightHand : leftHand;
+    Transform CardHand => VRPreferences.IsLeft ? leftHand : rightHand;
+    InputAction _hatGripAction, _hatTriggerAction, _hatStickAction;
     public bool IsOpen => _state != State.Worn;
 
     // ---------------------------------------------------------------------------------------
@@ -148,16 +180,42 @@ public class HatMenu : MonoBehaviour
     void Start()
     {
         FindMissingReferences();
-        if (leftHand != null)
+        ApplyHandPreference();
+    }
+
+    void OnEnable()
+    {
+        VRPreferences.Changed += ApplyHandPreference;
+        if (_hat != null) ApplyHandPreference();
+    }
+    void OnDestroy()
+    {
+        VRPreferences.Changed -= ApplyHandPreference;
+        _hatGripAction?.Dispose(); _hatTriggerAction?.Dispose(); _hatStickAction?.Dispose();
+    }
+    void ApplyHandPreference()
+    {
+        _hatGripAction?.Dispose(); _hatTriggerAction?.Dispose(); _hatStickAction?.Dispose();
+        _hatGripAction = VRPreferences.HandAction("Hat Grip", InputActionType.Button, false, "grip");
+        _hatTriggerAction = VRPreferences.HandAction("Hat Confirm", InputActionType.Button, true, "trigger");
+        _hatStickAction = VRPreferences.HandAction("Hat Next", InputActionType.Value, false, "primary2DAxis");
+        _hatGripAction.Enable(); _hatTriggerAction.Enable(); _hatStickAction.Enable();
+        leftGrip = new InputActionProperty(_hatGripAction);
+        rightTrigger = new InputActionProperty(_hatTriggerAction);
+        leftThumbstick = new InputActionProperty(_hatStickAction);
+        _leftAttach = null;
+        if (HatHand != null)
         {
-            var interactor = leftHand.GetComponentInChildren<NearFarInteractor>(true);
-            _leftAttach = interactor != null && interactor.attachTransform != null ? interactor.attachTransform : leftHand;
+            var interactor = HatHand.GetComponentInChildren<NearFarInteractor>(true);
+            _leftAttach = interactor != null && interactor.attachTransform != null ? interactor.attachTransform : HatHand;
+            _lastLeftPos = HatHand.position;
         }
-        if (leftHand != null) _lastLeftPos = leftHand.position;
+        _leftVelocity = Vector3.zero;
     }
 
     void OnDisable()
     {
+        VRPreferences.Changed -= ApplyHandPreference;
         if (_state != State.Worn) Time.timeScale = _savedTimeScale;
         if (_volume != null) _volume.weight = 0f;
     }
@@ -188,8 +246,8 @@ public class HatMenu : MonoBehaviour
     {
         _tint = Mathf.MoveTowards(_tint, 0f, Time.unscaledDeltaTime * 4f);
 
-        bool handGrab = leftHand != null && head != null && Pressed(leftGrip)
-                        && Vector3.Distance(leftHand.position, HatHeadPosition) < grabRadius;
+        bool handGrab = HatHand != null && head != null && Pressed(leftGrip)
+                        && Vector3.Distance(HatHand.position, HatHeadPosition) < grabRadius;
         bool keyGrab = KeyPressed(Key.P);
         if (!handGrab && !keyGrab) return;
 
@@ -219,7 +277,7 @@ public class HatMenu : MonoBehaviour
                 return;
             }
             PlaceHat(HandHatPose);
-            progress = Mathf.Clamp01(Vector3.Distance(leftHand.position, HatHeadPosition) / removeDistance);
+            progress = Mathf.Clamp01(Vector3.Distance(HatHand.position, HatHeadPosition) / removeDistance);
         }
 
         _tint = Mathf.Max(_tint, EaseInOut(progress));   // зелёный «стекает» по миру вслед за шляпой
@@ -233,15 +291,15 @@ public class HatMenu : MonoBehaviour
 
     void UpdateOpen(float dt)
     {
-        PlaceHat(_byKeyboard && leftHand == null ? HeadHatPose : HandHatPose);
+        PlaceHat(_byKeyboard && HatHand == null ? HeadHatPose : HandHatPose);
         _tint = 1f;
 
         // Следующий пункт: тряска шляпой к правой руке, стик вправо или N
         _shakeTimer -= dt;
         bool next = KeyPressed(Key.N);
-        if (leftHand != null && rightHand != null && _shakeTimer <= 0f)
+        if (HatHand != null && CardHand != null && _shakeTimer <= 0f)
         {
-            Vector3 toRight = (rightHand.position - leftHand.position).normalized;
+            Vector3 toRight = (CardHand.position - HatHand.position).normalized;
             if (Vector3.Dot(_leftVelocity, toRight) > shakeSpeed) next = true;
         }
         var stick = leftThumbstick.action;
@@ -264,8 +322,8 @@ public class HatMenu : MonoBehaviour
             Submit();
 
         // Надеть шляпу обратно
-        bool handReturn = !_byKeyboard && leftHand != null
-                          && Vector3.Distance(leftHand.position, HatHeadPosition) < grabRadius;
+        bool handReturn = !_byKeyboard && HatHand != null
+                          && Vector3.Distance(HatHand.position, HatHeadPosition) < grabRadius;
         if (handReturn || KeyPressed(Key.P))
         {
             _returnFrom = new Pose(_hat.position, _hat.rotation);
@@ -318,11 +376,11 @@ public class HatMenu : MonoBehaviour
     {
         get
         {
-            if (leftHand == null) return HeadHatPose;
+            if (HatHand == null) return HeadHatPose;
             // Ровно как метла: точка хвата шляпы совмещается с точкой захвата руки (attach transform
             // Near-Far Interactor'а — к нему же XR Grab Interactable крепит метлу). Ось «вверх» руки
             // идёт сквозь кулак — вдоль неё у метлы черенок, у шляпы верхушка; отверстие смотрит вниз.
-            Transform frame = _leftAttach != null ? _leftAttach : leftHand;
+            Transform frame = _leftAttach != null ? _leftAttach : HatHand;
             Quaternion rot = frame.rotation * Quaternion.Euler(hatHoldEuler);
             Vector3 pos = frame.TransformPoint(hatHoldOffset) - rot * hatGripPoint;
             return new Pose(pos, rot);
@@ -518,7 +576,7 @@ public class HatMenu : MonoBehaviour
         _card = null;
     }
 
-    Vector3 CardTargetPosition => rightHand != null ? rightHand.TransformPoint(cardOffset)
+    Vector3 CardTargetPosition => CardHand != null ? CardHand.TransformPoint(cardOffset)
                                 : head != null ? head.TransformPoint(new Vector3(0.15f, -0.1f, 0.45f)) : transform.position;
 
     void UpdateCards(float dt)
@@ -589,8 +647,11 @@ public class HatMenu : MonoBehaviour
         t.font = _font;
         t.fontStyle = _fontStyle;
         t.fontSize = 110;
+        t.resizeTextForBestFit = true;
+        t.resizeTextMinSize = 24;
+        t.resizeTextMaxSize = 110;
         t.alignment = TextAnchor.MiddleCenter;
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
+        t.horizontalOverflow = HorizontalWrapMode.Wrap;
         t.verticalOverflow = VerticalWrapMode.Overflow;
         t.color = color;
         t.text = text;
@@ -623,10 +684,10 @@ public class HatMenu : MonoBehaviour
 
     void TrackLeftHand(float dt)
     {
-        if (leftHand == null || dt <= 0f) return;
-        Vector3 v = (leftHand.position - _lastLeftPos) / dt;
+        if (HatHand == null || dt <= 0f) return;
+        Vector3 v = (HatHand.position - _lastLeftPos) / dt;
         _leftVelocity = Vector3.Lerp(_leftVelocity, v, 0.5f);
-        _lastLeftPos = leftHand.position;
+        _lastLeftPos = HatHand.position;
     }
 
     static bool Pressed(InputActionProperty p) => p.action != null && p.action.WasPressedThisFrame();

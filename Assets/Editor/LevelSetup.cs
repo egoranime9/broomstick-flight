@@ -11,10 +11,9 @@ using UnityEngine.SceneManagement;
 /// Маршрут строится по рельефу: выбирается самое ровное направление от места старта,
 /// кольца держатся на заданной высоте над землёй и не врезаются в холмы между собой.
 ///
-/// Срабатывает один раз автоматически. Повторить или перестроить маршрут — меню Broom → Setup Levels.
+/// Запускается вручную через меню Broom; открытие проекта не изменяет сцены.
 /// Кольца потом можно двигать руками: порядок пролёта = порядок в иерархии.
 /// </summary>
-[InitializeOnLoad]
 public static class LevelSetup
 {
     const string RootName = "Levels";
@@ -41,28 +40,6 @@ public static class LevelSetup
     const float EdgeMargin = 40f;
 
     static string DoneKey => "LevelSetupDone_" + Application.dataPath;
-
-    static LevelSetup()
-    {
-        EditorApplication.delayCall += TryAuto;
-    }
-
-    static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (EditorPrefs.GetBool(DoneKey, false)) return;
-        if (SceneManager.GetActiveScene().name != "SampleScene") return;
-        if (GameObject.Find("Broom") == null || Terrain.activeTerrain == null) return;
-
-        // Маршрут уже есть в сцене — не перестраиваем
-        var existing = GameObject.Find(RootName);
-        if (existing != null && existing.GetComponentInChildren<FlightRing>(true) != null)
-        {
-            EditorPrefs.SetBool(DoneKey, true);
-            return;
-        }
-        Setup();
-    }
 
     [MenuItem("Broom/Setup Levels")]
     public static void Setup()

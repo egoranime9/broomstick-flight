@@ -15,9 +15,8 @@ using UnityEngine.SceneManagement;
 /// Пролететь нужно через все шесть, по очереди, челноком между наборами; куда лететь — показывает
 /// указатель в стиле Persona.
 ///
-/// Срабатывает один раз автоматически (если сцены ещё нет). Перестроить кольца — меню Broom → Build Level 2 Scene.
+/// Запускается вручную через меню Broom; открытие проекта не изменяет сцены.
 /// </summary>
-[InitializeOnLoad]
 public static class Level2SceneBuilder
 {
     const string SourceScene = "Assets/Scenes/SampleScene.unity";
@@ -45,19 +44,6 @@ public static class Level2SceneBuilder
     };
 
     static LevelManager.GuideStyle PersonaStyle => LevelManager.GuideStyle.Persona;
-
-    static Level2SceneBuilder()
-    {
-        EditorApplication.delayCall += TryAuto;
-    }
-
-    static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (File.Exists(ScenePath)) return;
-        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(SourceScene) == null) return;
-        Build();
-    }
 
     [MenuItem("Broom/Build Level 2 Scene")]
     public static void Build()
@@ -179,6 +165,9 @@ public static class Level2SceneBuilder
             rso.ApplyModifiedPropertiesWithoutUndo();
         }
         lso.ApplyModifiedPropertiesWithoutUndo();
+
+        // Каменные модели колец с флагами (если модель уже импортирована)
+        StoneHoopBuilder.DecorateLevel(levelGo.transform);
 
         EditorSceneManager.MarkSceneDirty(scene);
         Debug.Log("[Level 2] Сцена Level2: 6 колец на шестах, два набора по 3 в " + FieldLength + " м друг от друга.");

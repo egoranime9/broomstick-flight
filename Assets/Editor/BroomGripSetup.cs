@@ -11,29 +11,13 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 ///   * при взятии метла сразу «прыгает» в руку и ложится в ладонь серединой древка (точка GripPoint);
 ///   * вторая рука берёт древко чуть впереди (SecondaryGripPoint), метла поворачивается по линии между руками;
 ///   * взять можно только рукой вплотную (компонент NearGrabOnly), дальний луч метлу не берёт.
-/// Срабатывает один раз автоматически. Повторить — меню Broom → Setup Grip Points.
+/// Запускается вручную через меню Broom; открытие проекта не изменяет сцены.
 /// </summary>
-[InitializeOnLoad]
 public static class BroomGripSetup
 {
     const float SecondHandOffset = 0.3f;   // на сколько метров впереди первой руки берёт вторая
 
     static string DoneKey => "BroomGripSetupDone_v3_" + Application.dataPath;
-
-    static BroomGripSetup()
-    {
-        EditorApplication.delayCall += TryAuto;
-    }
-
-    static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (EditorPrefs.GetBool(DoneKey, false)) return;
-        if (SceneManager.GetActiveScene().name != "SampleScene") return;
-        var broom = GameObject.Find("Broom");
-        if (broom == null || broom.GetComponent<XRGrabInteractable>() == null) return;   // сначала Setup Grab Test
-        Setup();
-    }
 
     [MenuItem("Broom/Setup Grip Points")]
     public static void Setup()

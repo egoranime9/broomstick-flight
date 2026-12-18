@@ -9,7 +9,11 @@ using UnityEngine;
 /// </summary>
 public class Level : MonoBehaviour
 {
+    public enum PassMode { Rider, Ball }
+
     [SerializeField] private string title = "Обучение";
+    [Tooltip("Что должно пролететь сквозь кольцо: сам игрок на метле или мяч (брошенный или в руке)")]
+    [SerializeField] private PassMode passBy = PassMode.Rider;
     [Tooltip("Порядок пролёта колец. Пусто — по порядку в иерархии")]
     [SerializeField] private List<FlightRing> order = new List<FlightRing>();
 
@@ -17,12 +21,15 @@ public class Level : MonoBehaviour
     [TextArea(1, 3)] [SerializeField] private string mountHint = "Подойди к метле и возьми её обеими руками";
     [TextArea(1, 3)] [SerializeField] private string remountHint = "Возьми метлу обеими руками, чтобы продолжить";
     [TextArea(1, 3)] [SerializeField] private string defaultHint = "Лети к светящемуся кольцу";
+    [TextArea(1, 3)] [SerializeField] private string grabBallHint = "Возьми мяч свободной рукой — кнопкой хвата";
     [Tooltip("{0} — время прохождения")]
     [TextArea(1, 3)] [SerializeField] private string finishedInAirHint = "Пройдено за {0}!\nНажми A, чтобы приземлиться";
     [Tooltip("{0} — время прохождения")]
     [TextArea(1, 3)] [SerializeField] private string finishedHint = "Уровень пройден! Время: {0}";
 
     public string Title => title;
+    public PassMode PassBy => passBy;
+    public string GrabBallHint => grabBallHint;
     public string MountHint => mountHint;
     public string RemountHint => remountHint;
     public string DefaultHint => defaultHint;

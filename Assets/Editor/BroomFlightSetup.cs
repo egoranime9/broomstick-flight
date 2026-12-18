@@ -11,26 +11,11 @@ using UnityEngine.SceneManagement;
 ///   * на XR Origin есть CharacterController — им двигается игрок, он же не пускает сквозь землю;
 ///   * у террейна с травой есть включённый TerrainCollider;
 ///   * у метлы есть коллайдер (его ставит Broom → Setup Grab Test).
-/// Срабатывает один раз автоматически. Повторить — меню Broom → Setup Flight.
+/// Запускается вручную через меню Broom; открытие проекта не изменяет сцены.
 /// </summary>
-[InitializeOnLoad]
 public static class BroomFlightSetup
 {
     static string DoneKey => "BroomFlightSetupDone_" + Application.dataPath;
-
-    static BroomFlightSetup()
-    {
-        EditorApplication.delayCall += TryAuto;
-    }
-
-    static void TryAuto()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (EditorPrefs.GetBool(DoneKey, false)) return;
-        if (SceneManager.GetActiveScene().name != "SampleScene") return;
-        if (GameObject.Find("Broom") == null) return;
-        Setup();
-    }
 
     [MenuItem("Broom/Setup Flight")]
     public static void Setup()
@@ -65,7 +50,7 @@ public static class BroomFlightSetup
 
         // 3. Земля: коллайдер у каждого террейна
         int terrains = 0;
-        foreach (var terrain in Object.FindObjectsByType<Terrain>(FindObjectsSortMode.None))
+        foreach (var terrain in Object.FindObjectsByType<Terrain>())
         {
             var tc = terrain.GetComponent<TerrainCollider>();
             if (tc == null) tc = Undo.AddComponent<TerrainCollider>(terrain.gameObject);

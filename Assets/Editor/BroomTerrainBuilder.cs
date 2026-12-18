@@ -17,7 +17,6 @@ using UnityEngine.SceneManagement;
 ///     они смешиваются по крупному шуму и крутизне склонов, поэтому повтор текстуры не бросается в глаза;
 ///   * маска (AO, высота, гладкость) и смешивание слоёв по высоте рельефа текстуры.
 /// </summary>
-[InitializeOnLoad]
 public static class BroomTerrainBuilder
 {
     const string Folder = "Assets/Terrain";
@@ -32,20 +31,6 @@ public static class BroomTerrainBuilder
     const float MaxHeight = 220f;    // максимальная высота рельефа, м
     const int HeightRes = 513;
     const int SplatRes = 512;
-
-    static BroomTerrainBuilder()
-    {
-        EditorApplication.delayCall += TryAutoBuild;
-    }
-
-    static void TryAutoBuild()
-    {
-        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-        if (File.Exists(DataPath)) return;                                   // уже строили — ничего не трогаем
-        if (SceneManager.GetActiveScene().name != "SampleScene") return;
-        if (AssetDatabase.LoadAssetAtPath<Texture2D>(TexFolder + "Vol_42_1_Base_Color.png") == null) return;
-        Build();
-    }
 
     [MenuItem("Broom/Build Grass Terrain")]
     public static void Build()
